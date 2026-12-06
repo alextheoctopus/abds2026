@@ -184,6 +184,7 @@ services:
     image: prom/prometheus:latest
     container_name: energosbyt_prometheus
     mem_limit: 256m
+    user: "0:0"
     ports:
       - "${PROMETHEUS_PORT:-9090}:9090"
     volumes:
@@ -194,6 +195,7 @@ services:
     image: grafana/grafana:latest
     container_name: energosbyt_grafana
     mem_limit: 384m
+    user: "0:0"
     ports:
       - "${GRAFANA_PORT:-3000}:3000"
     environment:
