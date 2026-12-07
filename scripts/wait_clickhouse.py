@@ -53,14 +53,15 @@ for attempt in range(40):
                 "docker", "compose", "--env-file", ".env.local",
                 "exec", "-T", "energosbyt_ch1",
                 "clickhouse-client",
-                "--connect_timeout=3",
-                "--receive_timeout=3",
+                "--connect_timeout=10",   # Увеличено с 3
+                "--receive_timeout=10",   # Увеличено с 3
                 "--query",
-                "SELECT name FROM system.zookeeper WHERE path = '/' LIMIT 1 SETTINGS max_execution_time=3"
+                # Убран SETTINGS max_execution_time=3
+                "SELECT name FROM system.zookeeper WHERE path = '/' LIMIT 1"
             ],
             capture_output=True,
             text=True,
-            timeout=5
+            timeout=15  # Увеличен общий таймаут subprocess
         )
 
         if result.returncode == 0:
