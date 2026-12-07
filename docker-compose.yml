@@ -140,7 +140,7 @@ services:
       KAFKA_NUM_PARTITIONS: 1
       CLUSTER_ID: "4L6g3nShT-eMCtK--X86sw"
     volumes:
-      - ./volume/energosbyt_kafka:/var/lib/kafka/data
+      - kafka_data:/var/lib/kafka/data
 
   energosbyt_kafka_ui:
     image: provectuslabs/kafka-ui:latest
@@ -208,3 +208,5 @@ services:
       - ./volume/grafana:/var/lib/grafana
     depends_on:
       - prometheus
+volumes:
+  kafka_data:
