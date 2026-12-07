@@ -1,4 +1,3 @@
-"""Kafka source for lab 2. Reads invoices CSV; streams daily readings and payments."""
 import csv
 import json
 import os
@@ -30,7 +29,6 @@ def topic(prefix: str, realty_id: int) -> str:
 
 
 def payment_events():
-    """Spread invoice payments through the period (some partial / unpaid)."""
     filename = DATA_DIR / "fact_invoice.csv"
     if not filename.is_file():
         raise FileNotFoundError(f"{filename} missing: run make gen before streamer-start")
@@ -102,18 +100,25 @@ def main():
         "message.timeout.ms": 120000,
     })
     rng = random.Random(42)
-    counters = [[0, 0] for _ in range(OBJECTS + 1)]
-    day = START
+    payments_by_realty = defaultdict(lambda: defaultdict(list))
+    for payment_day, events in payments.items():
+        for event in events:
+            payments_by_realty[event["realty_id"]][payment_day].append(event)
+
     sent = 0
-    while day <= END and not STOP:
-        iso = day.isoformat()
-        for rid in range(1, OBJECTS + 1):
-            if STOP:
-                break
+    for rid in range(1, OBJECTS + 1):
+        if STOP:
+            break
+        day_count = 0
+        night_count = 0
+        day = START
+        while day <= END and not STOP:
+            iso = day.isoformat()
             if rid % 10 == 0 and day == REPLACEMENT_DATE:
-                counters[rid] = [0, 0]
-            counters[rid][0] += rng.randint(1, 9)
-            counters[rid][1] += rng.randint(0, 4)
+                day_count = 0
+                night_count = 0
+            day_count += rng.randint(1, 9)
+            night_count += rng.randint(0, 4)
             gauge = 1000 + rid // 10 if rid % 10 == 0 and day >= REPLACEMENT_DATE else rid
             reading = {
                 "realty_id": rid,
@@ -121,8 +126,8 @@ def main():
                 "tariff_id": 1,
                 "gauge_id": gauge,
                 "reading_date": iso,
-                "day_kw": counters[rid][0],
-                "night_kw": counters[rid][1],
+                "day_kw": day_count,
+                "night_kw": night_count,
                 "created_at": f"{iso} 10:00:00",
             }
             if rng.random() < 0.03:
@@ -134,19 +139,13 @@ def main():
                 sent += 1
             publish(producer, topic("gauges", rid), reading)
             sent += 1
-            if rid <= len(payments.get(day, [])):
-                pay = payments[day][rid - 1]
-                publish(producer, topic("payments", pay["realty_id"]), pay)
+            for pay in payments_by_realty[rid].get(day, []):
+                publish(producer, topic("payments", rid), pay)
                 sent += 1
-        for pay in payments.get(day, [])[OBJECTS:]:
-            if STOP:
-                break
-            publish(producer, topic("payments", pay["realty_id"]), pay)
-            sent += 1
-        producer.poll(0)
-        if day.day == 1:
-            print(f"streamed {iso}: sent ~{sent} messages", flush=True)
-        day += timedelta(days=1)
+            producer.poll(0)
+            day += timedelta(days=1)
+        if rid % 100 == 0 or rid == 1:
+            print(f"streamed realty {rid}: sent ~{sent} messages", flush=True)
     remaining = producer.flush(120)
     if remaining:
         raise RuntimeError(f"{remaining} Kafka messages not delivered")

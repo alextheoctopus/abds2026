@@ -3,19 +3,19 @@
 -- Для dim_* используем id: версии одной сущности попадают на один шард.
 CREATE TABLE IF NOT EXISTS energosbyt.dim_realty_dist ON CLUSTER energosbyt
 AS energosbyt.dim_realty
-ENGINE = Distributed('energosbyt', 'energosbyt', 'dim_realty', id);
+ENGINE = Distributed('energosbyt', 'energosbyt', 'dim_realty', (id - 1) % 3);
 
 CREATE TABLE IF NOT EXISTS energosbyt.dim_gauges_dist ON CLUSTER energosbyt
 AS energosbyt.dim_gauges
-ENGINE = Distributed('energosbyt', 'energosbyt', 'dim_gauges', id);
+ENGINE = Distributed('energosbyt', 'energosbyt', 'dim_gauges', (id - 1) % 3);
 
 CREATE TABLE IF NOT EXISTS energosbyt.dim_tariffs_dist ON CLUSTER energosbyt
 AS energosbyt.dim_tariffs
-ENGINE = Distributed('energosbyt', 'energosbyt', 'dim_tariffs', id);
+ENGINE = Distributed('energosbyt', 'energosbyt', 'dim_tariffs', (id - 1) % 3);
 
 CREATE TABLE IF NOT EXISTS energosbyt.dim_users_dist ON CLUSTER energosbyt
 AS energosbyt.dim_users
-ENGINE = Distributed('energosbyt', 'energosbyt', 'dim_users', id);
+ENGINE = Distributed('energosbyt', 'energosbyt', 'dim_users', (id - 1) % 3);
 
 CREATE TABLE IF NOT EXISTS energosbyt.fact_gauge_bindings_dist ON CLUSTER energosbyt
 AS energosbyt.fact_gauge_bindings
