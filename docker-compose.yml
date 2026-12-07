@@ -20,6 +20,8 @@ services:
     image: clickhouse/clickhouse-keeper:26.7
     container_name: energosbyt_keeper1
     mem_limit: 256m
+    environment:
+      CLICKHOUSE_DATA_DIR: /var/lib/clickhouse-keeper
     volumes:
       - ./configs/keeper/1.xml:/etc/clickhouse-keeper/keeper_config.xml:ro
       - ./volume/energosbyt_keeper1:/var/lib/clickhouse-keeper
@@ -28,6 +30,8 @@ services:
     image: clickhouse/clickhouse-keeper:26.7
     container_name: energosbyt_keeper2
     mem_limit: 256m
+    environment:
+      CLICKHOUSE_DATA_DIR: /var/lib/clickhouse-keeper
     volumes:
       - ./configs/keeper/2.xml:/etc/clickhouse-keeper/keeper_config.xml:ro
       - ./volume/energosbyt_keeper2:/var/lib/clickhouse-keeper
@@ -36,6 +40,8 @@ services:
     image: clickhouse/clickhouse-keeper:26.7
     container_name: energosbyt_keeper3
     mem_limit: 256m
+    environment:
+      CLICKHOUSE_DATA_DIR: /var/lib/clickhouse-keeper
     volumes:
       - ./configs/keeper/3.xml:/etc/clickhouse-keeper/keeper_config.xml:ro
       - ./volume/energosbyt_keeper3:/var/lib/clickhouse-keeper
