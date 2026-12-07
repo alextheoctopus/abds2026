@@ -1,16 +1,19 @@
 
 x-clickhouse-common: &clickhouse-common
   image: clickhouse/clickhouse-server:26.7
-  mem_limit: 768m
+  mem_limit: 1g
   environment:
-    CLICKHOUSE_DB: ${CLICKHOUSE_DATABASE}
-    CLICKHOUSE_USER: ${CLICKHOUSE_USER}
-    CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
-    CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    CLICKHOUSE_SKIP_USER_SETUP: 1
   depends_on:
     - energosbyt_keeper1
     - energosbyt_keeper2
     - energosbyt_keeper3
+  healthcheck:
+    test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+    interval: 5s
+    timeout: 3s
+    retries: 60
+    start_period: 15s
 
 services:
   energosbyt_keeper1:
@@ -45,6 +48,7 @@ services:
       - "${CLICKHOUSE_HTTP_PORT}:8123"
       - "${CLICKHOUSE_PORT}:9000"
     volumes:
+      - ./configs/clickhouse/limits.xml:/etc/clickhouse-server/config.d/limits.xml:ro
       - ./configs/clickhouse/remote-servers.xml:/etc/clickhouse-server/config.d/remote-servers.xml:ro
       - ./configs/clickhouse/prometheus.xml:/etc/clickhouse-server/config.d/prometheus.xml:ro
       - ./configs/clickhouse/macros/1.xml:/etc/clickhouse-server/config.d/macros.xml:ro
@@ -55,6 +59,7 @@ services:
     container_name: energosbyt_ch2
     hostname: energosbyt_ch2
     volumes:
+      - ./configs/clickhouse/limits.xml:/etc/clickhouse-server/config.d/limits.xml:ro
       - ./configs/clickhouse/remote-servers.xml:/etc/clickhouse-server/config.d/remote-servers.xml:ro
       - ./configs/clickhouse/prometheus.xml:/etc/clickhouse-server/config.d/prometheus.xml:ro
       - ./configs/clickhouse/macros/2.xml:/etc/clickhouse-server/config.d/macros.xml:ro
@@ -65,6 +70,7 @@ services:
     container_name: energosbyt_ch3
     hostname: energosbyt_ch3
     volumes:
+      - ./configs/clickhouse/limits.xml:/etc/clickhouse-server/config.d/limits.xml:ro
       - ./configs/clickhouse/remote-servers.xml:/etc/clickhouse-server/config.d/remote-servers.xml:ro
       - ./configs/clickhouse/prometheus.xml:/etc/clickhouse-server/config.d/prometheus.xml:ro
       - ./configs/clickhouse/macros/3.xml:/etc/clickhouse-server/config.d/macros.xml:ro
@@ -75,6 +81,7 @@ services:
     container_name: energosbyt_ch4
     hostname: energosbyt_ch4
     volumes:
+      - ./configs/clickhouse/limits.xml:/etc/clickhouse-server/config.d/limits.xml:ro
       - ./configs/clickhouse/remote-servers.xml:/etc/clickhouse-server/config.d/remote-servers.xml:ro
       - ./configs/clickhouse/prometheus.xml:/etc/clickhouse-server/config.d/prometheus.xml:ro
       - ./configs/clickhouse/macros/4.xml:/etc/clickhouse-server/config.d/macros.xml:ro
@@ -85,6 +92,7 @@ services:
     container_name: energosbyt_ch5
     hostname: energosbyt_ch5
     volumes:
+      - ./configs/clickhouse/limits.xml:/etc/clickhouse-server/config.d/limits.xml:ro
       - ./configs/clickhouse/remote-servers.xml:/etc/clickhouse-server/config.d/remote-servers.xml:ro
       - ./configs/clickhouse/prometheus.xml:/etc/clickhouse-server/config.d/prometheus.xml:ro
       - ./configs/clickhouse/macros/5.xml:/etc/clickhouse-server/config.d/macros.xml:ro
@@ -95,6 +103,7 @@ services:
     container_name: energosbyt_ch6
     hostname: energosbyt_ch6
     volumes:
+      - ./configs/clickhouse/limits.xml:/etc/clickhouse-server/config.d/limits.xml:ro
       - ./configs/clickhouse/remote-servers.xml:/etc/clickhouse-server/config.d/remote-servers.xml:ro
       - ./configs/clickhouse/prometheus.xml:/etc/clickhouse-server/config.d/prometheus.xml:ro
       - ./configs/clickhouse/macros/6.xml:/etc/clickhouse-server/config.d/macros.xml:ro
