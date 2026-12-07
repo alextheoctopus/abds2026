@@ -10,7 +10,7 @@ def run_sql(sql_file: Path, service: str) -> None:
         raise FileNotFoundError(f"SQL file not found: {sql_file}")
     command = [
         "docker", "compose", "--env-file", ".env.local", "exec", "-T",
-        service, "clickhouse-client", "--database", "energosbyt", "--multiquery",
+        service, "clickhouse-client", "--multiquery",
     ]
     print(f"Executing {sql_file.name} on {service}", flush=True)
     with sql_file.open("rb") as stream:
