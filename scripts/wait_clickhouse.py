@@ -40,3 +40,41 @@ for attempt in range(60):
     time.sleep(1)
 else:
     raise SystemExit("ERROR: ClickHouse is unavailable")
+
+
+import subprocess
+
+last_error = ""
+
+for attempt in range(12):
+    try:
+        result = subprocess.run(
+            [
+                "docker", "compose", "--env-file", ".env.local",
+                "exec", "-T", "energosbyt_ch1",
+                "clickhouse-client",
+                "--connect_timeout=3",
+                "--receive_timeout=3",
+                "--query",
+                "SELECT name FROM system.zookeeper WHERE path = '/' LIMIT 1 SETTINGS max_execution_time=3"
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5
+        )
+
+        if result.returncode == 0:
+            print("Keeper is ready!", flush=True)
+            break
+
+        last_error = result.stderr.strip()
+
+    except subprocess.TimeoutExpired:
+        last_error = "Keeper check timed out"
+
+    if attempt % 5 == 0:
+        print(f"Waiting for Keeper: {last_error}", flush=True)
+
+    time.sleep(2)
+else:
+    raise SystemExit(f"ERROR: Keeper is unavailable: {last_error}")
