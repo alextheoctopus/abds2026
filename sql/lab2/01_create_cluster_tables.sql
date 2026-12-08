@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS energosbyt.fact_meter_readings ON CLUSTER energosbyt
 )
 ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/fact_meter_readings', '{replica}', created_at)
 PARTITION BY toYYYYMM(reading_date)
-ORDER BY (realty_id, gauge_id, reading_date);
+ORDER BY (realty_id, reading_date);
 
 CREATE TABLE IF NOT EXISTS energosbyt.fact_invoice ON CLUSTER energosbyt
 (
