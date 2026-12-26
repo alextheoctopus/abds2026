@@ -1,0 +1,154 @@
+{
+  "uid": "energosbyt-lab2",
+  "title": "ЭнергоСбыт — лабораторная №2",
+  "schemaVersion": 39,
+  "version": 1,
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": {
+    "from": "now-3y",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Доступность ClickHouse и Keeper",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=~\"clickhouse|keeper\"}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Kafka consumer lag",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "kafka_consumergroup_lag{consumergroup=~\"clickhouse_(gauges|payments)_shard[123]\"}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Потребление по месяцам (кВт·ч)",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT toStartOfMonth(reading_date) AS time, sum(if(prev_day IS NULL OR day_kw < prev_day, 0, day_kw - prev_day) + if(prev_night IS NULL OR night_kw < prev_night, 0, night_kw - prev_night)) AS consumption_kwh FROM (SELECT realty_id, gauge_id, reading_date, day_kw, night_kw, lagInFrame(toNullable(day_kw), 1, NULL) OVER (PARTITION BY realty_id, gauge_id ORDER BY reading_date ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS prev_day, lagInFrame(toNullable(night_kw), 1, NULL) OVER (PARTITION BY realty_id, gauge_id ORDER BY reading_date ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS prev_night FROM energosbyt.fact_meter_readings_dist FINAL) GROUP BY time ORDER BY time",
+          "queryType": "sql",
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Показания по шардам",
+      "type": "barchart",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT toString((realty_id - 1) % 3 + 1) AS shard, count() AS readings FROM energosbyt.fact_meter_readings_dist GROUP BY shard ORDER BY shard",
+          "queryType": "sql",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Начислено и оплачено по месяцам счета",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT month AS time, sum(charged) AS charged_kopecks, sum(paid) AS paid_kopecks FROM (SELECT toStartOfMonth(deadline - INTERVAL 1 MONTH) AS month, sum(price) AS charged, toUInt64(0) AS paid FROM energosbyt.fact_invoice_dist GROUP BY month UNION ALL SELECT toStartOfMonth(invoice_deadline - INTERVAL 1 MONTH) AS month, toUInt64(0) AS charged, sum(price) AS paid FROM energosbyt.fact_payments_dist GROUP BY month) GROUP BY time ORDER BY time",
+          "queryType": "sql",
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Топ объектов по потреблению за последний месяц",
+      "type": "table",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT realty_id, sum(day_kw + night_kw) AS consumption_kwh FROM energosbyt.fact_invoice_dist WHERE deadline = (SELECT max(deadline) FROM energosbyt.fact_invoice_dist) GROUP BY realty_id ORDER BY consumption_kwh DESC LIMIT 10",
+          "queryType": "sql",
+          "format": "table"
+        }
+      ]
+    }
+  ],
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": []
+  }
+}
