@@ -9,8 +9,11 @@ include .env.local
 build:
 >$(COMPOSE) build
 
+export AIRFLOW_UID := $(shell python -c "import os; print(os.getuid() if hasattr(os, 'getuid') else 50000)")
+
 run:
->$(COMPOSE) up -d
+>python -c "from pathlib import Path; Path('volume/airflow_logs').mkdir(parents=True, exist_ok=True)"
+>$(COMPOSE) up -d --build $(SERVICES)
 
 stop:
 >$(COMPOSE) down
@@ -24,6 +27,7 @@ check-running:
 schema: check-running
 >python scripts/run_sql.py sql/lab2/01_create_cluster_tables.sql
 >python scripts/run_sql.py sql/lab2/02_create_distributed_tables.sql
+>python scripts/run_sql.py sql/lab3/01_create_billing.sql
 
 gen:
 >python scripts/generate_data.py

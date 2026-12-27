@@ -102,3 +102,10 @@ yarn-error.log*
 vendor/
 composer.phar
 composer.lock
+
+
+# Airflow build configuration
+!/build/
+/build/*
+!/build/airflow/
+!/build/airflow/**

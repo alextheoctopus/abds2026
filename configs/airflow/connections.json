@@ -1,0 +1,10 @@
+{
+  "energosbyt_ch": {
+    "conn_type": "generic",
+    "host": "energosbyt_ch1",
+    "port": 8123,
+    "login": "default",
+    "password": "",
+    "schema": "energosbyt"
+  }
+}
