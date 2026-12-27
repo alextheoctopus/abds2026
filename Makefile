@@ -84,3 +84,4 @@ streamer-start:
 # Остановка генератора потоковых данных
 streamer-stop:
 >$(COMPOSE) --profile streaming stop energosbyt_streamer
+>$(PYTHON) scripts/wait_stream.py
