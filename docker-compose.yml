@@ -193,7 +193,7 @@ services:
     depends_on:
       - energosbyt_kafka
     profiles:
-      - manual
+      - streaming
 
   prometheus:
     image: prom/prometheus:latest
