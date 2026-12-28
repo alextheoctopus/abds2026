@@ -112,67 +112,32 @@ def month_after(year, month):
     return year, month + 1
 
 
-def generate_readings_and_invoices():
-    # Stream readings to disk. Only per-object counters and month totals stay in RAM.
-    fields = ["realty_id", "user_id", "tariff_id", "gauge_id", "reading_date", "day_kw", "night_kw", "created_at"]
-    path = DATA_DIR / "fact_meter_readings.csv"
-    counters = [(0, 0) for _ in range(OBJECTS + 1)]
+def generate_invoices():
+    """Build monthly invoices without exporting meter readings.
+
+    Daily readings and payments are emitted by the Kafka streamer in lab 2.
+    We reuse the lab 1 deterministic increments to compute invoice totals.
+    """
     monthly = defaultdict(lambda: [0, 0])
-    total = 0
-    corrections = 0
     current = START
-
-    with path.open("w", encoding="utf-8", newline="") as file:
-        writer = csv.writer(file)
-        writer.writerow(fields)
-        while current <= END:
-            day_str = current.isoformat()
-            for i in range(1, OBJECTS + 1):
-                if i % 10 == 0 and current == REPLACEMENT_DATE:
-                    counters[i] = (0, 0)  # new physical meter starts from zero
-                gauge_id = gauge_for(i, current)
-                inc_day = rng.randint(1, 9)
-                inc_night = rng.randint(0, 4)
-                previous_day, previous_night = counters[i]
-                cumulative_day = previous_day + inc_day
-                cumulative_night = previous_night + inc_night
-
-                # About 3% of dates are corrected. True readings and invoice
-                # consumption use the corrected values, not the old ones.
-                corrected = rng.random() < 0.03
-                if corrected:
-                    writer.writerow((i, i, 1, gauge_id, day_str,
-                                     cumulative_day + 2, cumulative_night + 1,
-                                     day_str + " 10:00:00"))
-                    writer.writerow((i, i, 1, gauge_id, day_str,
-                                     cumulative_day, cumulative_night,
-                                     day_str + " 12:00:00"))
-                    corrections += 1
-                    total += 2
-                else:
-                    writer.writerow((i, i, 1, gauge_id, day_str,
-                                     cumulative_day, cumulative_night,
-                                     day_str + " 10:00:00"))
-                    total += 1
-
-                counters[i] = (cumulative_day, cumulative_night)
-                totals = monthly[(i, current.year, current.month)]
-                totals[0] += inc_day
-                totals[1] += inc_night
-            current += timedelta(days=1)
-
-    print(f"fact_meter_readings: {total:,} rows ({corrections:,} corrected dates)", flush=True)
+    while current <= END:
+        for i in range(1, OBJECTS + 1):
+            inc_day = rng.randint(1, 9)
+            inc_night = rng.randint(0, 4)
+            rng.random()  # preserve lab 1 random draw for the correction decision
+            totals = monthly[(i, current.year, current.month)]
+            totals[0] += inc_day
+            totals[1] += inc_night
+        current += timedelta(days=1)
 
     def invoice_rows():
         for (realty_id, year, month), (day_kw, night_kw) in sorted(monthly.items()):
             price_day, price_night = (500, 250) if date(year, month, 1) < TARIFF_CHANGE_DATE else (650, 350)
             next_year, next_month = month_after(year, month)
             deadline = date(next_year, next_month, 10).isoformat()
-            # Issued at month end, after the readings for that billing month.
-            next_month_first = date(next_year, next_month, 1)
-            issued = (next_month_first - timedelta(days=1)).isoformat() + " 20:00:00"
+            issued = (date(next_year, next_month, 1) - timedelta(days=1)).isoformat() + " 20:00:00"
             yield (realty_id, realty_id, 1,
-                   gauge_for(realty_id, next_month_first - timedelta(days=1)),
+                   gauge_for(realty_id, date(next_year, next_month, 1) - timedelta(days=1)),
                    day_kw, night_kw, day_kw * price_day + night_kw * price_night,
                    deadline, issued)
 
@@ -185,7 +150,7 @@ def main():
     generate_tariffs()
     generate_users()
     generate_bindings()
-    generate_readings_and_invoices()
+    generate_invoices()
 
 if __name__ == "__main__":
     main()

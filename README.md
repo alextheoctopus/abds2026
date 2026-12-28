@@ -1,137 +1,231 @@
-
-# Лабораторная №1. ClickHouse — ЭнергоСбыт
+# Лабораторная работа №2. ЭнергоСбыт — кластер ClickHouse и потоковая обработка
 
 ## Цель работы
 
-Разработать хранилище данных ЖКХ-компании «ЭнергоСбыт» на ClickHouse с использованием схемы «звезда», реализовать SCD 1/2/3 и проверить работу движков MergeTree, ReplacingMergeTree и VersionedCollapsingMergeTree через SQL и HTTP API.
+Развить хранилище ЖКХ-компании «ЭнергоСбыт», созданное в лабораторной работе №1: развернуть кластер ClickHouse с репликацией и шардированием, перенести существующую схему «звезда» и HTTP API, организовать приём показаний и платежей через Kafka, а также подготовить мониторинг в Prometheus и Grafana.
 
-## Технологии
+В лабораторной №1 использовался одиночный ClickHouse, CSV-загрузка показаний, SCD 1/2/3 и HTTP-сервис. В лабораторной №2 справочники, привязки и счета загружаются из CSV, **показания и платежи поступают только через Kafka**.
 
-- **ClickHouse 26.7** — хранение и обработка данных.
-- **Docker Compose** — запуск контейнеров.
-- **Python** — генерация и загрузка CSV.
-- **FastAPI** — HTTP-сервис.
-- **Makefile** — автоматизация команд.
+## Технологии и архитектура
 
-## Структура данных
+- **ClickHouse 26.7** — 3 шарда по 2 реплики, локальные реплицируемые таблицы и `Distributed`-обёртки.
+- **ClickHouse Keeper 26.7** — 3 узла для метаданных репликации и координации DDL.
+- **Kafka 7.6.1 (KRaft)** — потоки показаний и платежей, по одному топику на шард для каждого потока.
+- **Python** — генератор CSV, загрузчик, Kafka-продюсер и утилиты управления.
+- **FastAPI** — HTTP-доступ к данным через `*_dist`.
+- **Prometheus и Grafana** — технические и бизнес-метрики.
+- **Docker Compose / Makefile** — развёртывание проекта.
 
-Созданы 7 таблиц:
+### Топология кластера
 
-| Таблица | Движок | Назначение |
+| Шард | Первая реплика | Вторая реплика |
 |---|---|---|
-| `dim_realty` | MergeTree | Объекты недвижимости |
-| `dim_gauges` | MergeTree | Счётчики |
-| `dim_tariffs` | ReplacingMergeTree | История тарифов (SCD 2) |
-| `dim_users` | ReplacingMergeTree | Собственники (SCD 1/3) |
-| `fact_gauge_bindings` | VersionedCollapsingMergeTree | Установки и аннулирования счётчиков |
-| `fact_meter_readings` | ReplacingMergeTree | Показания и корректировки |
-| `fact_invoice` | MergeTree | Выставленные счета |
+| 1 | `energosbyt_ch1` | `energosbyt_ch2` |
+| 2 | `energosbyt_ch3` | `energosbyt_ch4` |
+| 3 | `energosbyt_ch5` | `energosbyt_ch6` |
 
-### Обоснование ключей и партиционирования
+Кластер называется `energosbyt`; в `remote-servers.xml` для каждого шарда задано `internal_replication=true`. Макросы `{shard}` и `{replica}` индивидуальны для каждого узла. Три Keeper работают как отдельный кворум. Конфигурация ClickHouse использует порт `9363` для метрик; Keeper — `9369`.
 
-- Измерения сортируются по идентификаторам для эффективного поиска.
-- `dim_tariffs`: `ORDER BY (id, valid_from)` позволяет сохранять исторические версии одного тарифа.
-- `dim_users`: `ORDER BY id` обеспечивает выбор актуальной версии собственника.
-- `fact_gauge_bindings`: `ORDER BY (gauge_id, realty_id)` обеспечивает сопоставление установки и аннулирования.
-- `fact_meter_readings`: партиционирование по месяцу показания, сортировка по `(realty_id, gauge_id, reading_date)`.
-- `fact_invoice`: партиционирование по месяцу выставления счёта, сортировка по `(realty_id, deadline, gauge_id, created_at)`.
+Для всех факт-таблиц ключ шардирования одинаковый:
 
-Месячное партиционирование таблиц фактов упрощает обработку данных за отдельные периоды.
+```sql
+(realty_id - 1) % 3
+```
 
-## Генерация данных
+Это важно для корректировок показаний и аннулирования привязок: все версии данных одного объекта недвижимости должны попадать на один шард. Для небольших измерений `dim_*` выбран ключ `id`: версии одной сущности направляются на один шард, что удобно при чтении исторических версий. `Distributed` направляет запись на один из шардов, а репликация внутри шарда выполняется движком `Replicated*`.
 
-Команда `make gen` создаёт 7 CSV-файлов в папке `data/`.
+## Схема данных
 
-| Таблица | Количество строк |
+База данных — `energosbyt`. Локальные таблицы создаются через `ON CLUSTER energosbyt` по пути Keeper `/clickhouse/tables/{shard}/<имя_таблицы>`, с именем реплики `{replica}`.
+
+| Таблица | Локальный движок | Назначение |
+|---|---|---|
+| `dim_realty` | `ReplicatedMergeTree` | Объекты недвижимости |
+| `dim_gauges` | `ReplicatedMergeTree` | Счётчики |
+| `dim_tariffs` | `ReplicatedReplacingMergeTree(updated_at)` | История тарифов, SCD 2 |
+| `dim_users` | `ReplicatedReplacingMergeTree(updated_at)` | Собственники, SCD 1/3 |
+| `fact_gauge_bindings` | `ReplicatedVersionedCollapsingMergeTree(sign, version)` | Установка и аннулирование счётчиков |
+| `fact_meter_readings` | `ReplicatedReplacingMergeTree(created_at)` | Ежедневные показания и корректировки |
+| `fact_invoice` | `ReplicatedMergeTree` | Начисления |
+| `fact_payments` | `ReplicatedMergeTree` | Платежи |
+
+У каждой локальной таблицы есть обёртка `<имя_таблицы>_dist` с движком `Distributed` — всего 16 таблиц на узле (8 локальных + 8 распределённых). Поля первой лабораторной сохранены; для платежей добавлена таблица `fact_payments` с полями `realty_id`, `user_id`, `price` (копейки), `invoice_deadline`, `created_at`.
+
+Основные принципы физической организации: сортировка измерений по идентификаторам, сохранение версий тарифов по `(id, valid_from)`, хранение исправлений показаний с более поздним `created_at`, месячное партиционирование показаний и счетов. Значения сортировки и партиционирования задаются SQL в `sql/lab2/01_create_cluster_tables.sql`.
+
+## Генерация и загрузка данных
+
+`make gen` генерирует CSV в `data/` для шести таблиц:
+
+| Таблица | Планируемое количество строк |
 |---|---:|
-| dim_realty | 1 000 |
-| dim_gauges | 1 100 |
-| dim_tariffs | 2 |
-| dim_users | 1 000 |
-| fact_gauge_bindings | 1 200 |
-| fact_meter_readings | 1 128 901 |
-| fact_invoice | 36 000 |
+| `dim_realty` | 1 000 |
+| `dim_gauges` | 1 100 |
+| `dim_tariffs` | 2 |
+| `dim_users` | 1 000 |
+| `fact_gauge_bindings` | 1 200 |
+| `fact_invoice` | 36 000 |
 
-Данные включают замены счётчиков, исторические версии тарифов и около 3% корректировок показаний.
+`make load` загружает CSV через `*_dist` с распределением по шардам. Перед повторной загрузкой скрипт очищает локальные таблицы во всём кластере и проверяет очередь `system.distribution_queue`. Данные `fact_meter_readings` и `fact_payments` через CSV **не загружаются**.
 
-Повторный `make load` очищает таблицы перед загрузкой, предотвращая накопление дубликатов.
+Папки `data/` и `volume/` не должны попадать в Git.
+
+## Kafka: маршрутизация и обработка потока
+
+Kafka использует KRaft и один раздел на каждый топик. Шард для объекта определяется по формуле `(realty_id - 1) % 3 + 1`.
+
+| Вид сообщений | Топики | Узлы-консьюмеры |
+|---|---|---|
+| Показания | `gauges_shard1`, `gauges_shard2`, `gauges_shard3` | `ch1`, `ch3`, `ch5` |
+| Платежи | `payments_shard1`, `payments_shard2`, `payments_shard3` | `ch1`, `ch3`, `ch5` |
+
+На первой реплике каждого шарда создаются две Kafka-таблицы и два материализованных представления. Они направляют сообщения `JSONEachRow` в локальные реплицируемые таблицы. Вторая реплика **не читает Kafka**, а получает данные через репликацию ClickHouse. Для шести Kafka-таблиц используются отдельные consumer groups: `clickhouse_gauges_shard1..3` и `clickhouse_payments_shard1..3`.
+
+Продюсер в `app/streamer/` формирует показания каждого объекта за каждый день периода **2023-11-01 — 2026-10-31**, включая корректировки, и платежи по выставленным счетам. Предусмотрены полная оплата, частичная оплата несколькими платежами и неоплаченные счета. Показания и платежи отправляются пакетами, с маршрутизацией по `realty_id`.
+
+Внутри Docker Kafka доступна по `energosbyt_kafka:29092`, с хоста — через `localhost:9092`.
+
+## HTTP API
+
+Сервис работает на порту `8080`. Во второй лабораторной используются следующие контракты:
+
+| Метод | Путь | Результат |
+|---|---|---|
+| `GET` | `/ping` | `200 OK`, пустое тело |
+| `GET` | `/realty/{id}/readings?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD` | Актуальные показания по датам, с учётом корректировок через `FINAL` |
+| `GET` | `/realty/{id}/payments?limit=10&offset=0` | Платежи объекта, сортировка по `created_at DESC`, пагинация и общий `count` |
+
+Считывание данных выполняется через `dim_realty_dist`, `fact_meter_readings_dist` и `fact_payments_dist`. Некорректные параметры обрабатываются кодом `400`, отсутствие объекта — `404`. Записи показаний и платежей через API в этой лабораторной нет.
+
+## Мониторинг
+
+Prometheus собирает метрики шести узлов ClickHouse, трёх Keeper и Kafka Exporter. В Grafana конфигурация источников данных и дашборда хранится в репозитории и подхватывается через provisioning.
+
+Обязательные панели дашборда:
+
+1. Состояние кластера — доступность 6 ClickHouse и 3 Keeper.
+2. Consumer lag — отставание шести групп Kafka.
+3. Потребление по месяцам за 36 месяцев.
+4. Распределение данных по трём шардам.
+5. Собираемость по месяцам — начислено и оплачено.
+6. Топ объектов по потреблению за последний месяц.
+
+Адреса при стандартной конфигурации: FastAPI — `http://localhost:8080`, Kafka UI — `http://localhost:8081` (во избежание конфликта с API), Prometheus — `http://localhost:9090`, Grafana — `http://localhost:3000` (логин и пароль задаются в `.env.local`).
+
+## Структура проекта
+
+```text
+abds2026/
+├── app/
+│   ├── api.py
+│   ├── database.py
+│   ├── Dockerfile
+│   └── streamer/
+│       ├── streamer.py
+│       ├── requirements.txt
+│       └── Dockerfile
+├── configs/
+│   ├── clickhouse/
+│   │   ├── macros/
+│   │   ├── remote-servers.xml
+│   │   └── prometheus.xml
+│   ├── keeper/
+│   ├── prometheus/
+│   └── grafana/
+├── scripts/
+│   ├── generate_data.py
+│   ├── load_data.py
+│   ├── run_sql.py
+│   ├── wait_clickhouse.py
+│   ├── create_kafka_topics.py
+│   └── teardown.py
+├── sql/
+│   └── lab2/
+│       ├── 01_create_cluster_tables.sql
+│       ├── 02_create_distributed_tables.sql
+│       ├── 03_create_kafka_ch1.sql
+│       ├── 03_create_kafka_ch3.sql
+│       └── 03_create_kafka_ch5.sql
+├── docker-compose.yml
+├── Makefile
+├── .env.local
+└── .labrc
+```
 
 ## Запуск
 
+Для проверки лабораторной в корне проекта должен быть файл `.labrc`:
+
+```dotenv
+LAB=2
+```
+
+Все обязательные параметры находятся в `.env.local`; файл коммитится в учебный репозиторий и не должен содержать личных секретов. Имена переменных соответствуют заданию: `APP_PORT`, `CLICKHOUSE_HOST`, `CLICKHOUSE_PORT`, `CLICKHOUSE_HTTP_PORT`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DATABASE`, `KAFKA_HOST`, `KAFKA_PORT`, `GRAFANA_HOST`, `GRAFANA_PORT`, `GRAFANA_USER`, `GRAFANA_PASSWORD`.
+
 ```bash
-make run       # Запустить ClickHouse и HTTP-сервис
-make setup     # Создать таблицы, сгенерировать и загрузить данные
-make stop      # Остановить контейнеры
-make teardown  # Удалить таблицы
+make run             # Запустить сервисы
+make setup           # Создать схемы, топики, сгенерировать и загрузить CSV
+make streamer-start  # Запустить продюсер в фоне
+make streamer-stop   # Остановить продюсер
+make teardown        # Удалить таблицы, топики, группы и метаданные лабораторной
+make stop            # Остановить сервисы
 ```
 
-HTTP-сервис доступен по адресу `http://localhost:8080`.
+Отдельные цели: `make schema`, `make kafka-schema`, `make kafka-topics`, `make gen`, `make load`.
 
-Swagger UI: `http://localhost:8080/docs`.
 
-Конфигурация задаётся через `.env.local`.
+## Проверки и сценарии
 
-## Проверка сценариев
+Ниже — команды для воспроизведения. Запускать их имеет смысл только после полной настройки Kafka и данных.
 
-Все сценарии проверены через HTTP-сервис и SQL.
+### 1. Топология кластера
 
-| Сценарий | Реализация и проверка |
-|---|---|
-| SCD 1 | `ALTER TABLE dim_users UPDATE fio ...` — старое ФИО заменено |
-| SCD 3 | `UPDATE phone_prev = phone, phone = ...` — сохраняется предыдущий телефон |
-| SCD 2 | `dim_tariffs` хранит версии с разными `valid_from` / `valid_to`; выбор по дате |
-| Исторические счета | Старые счета сохраняют первоначальную стоимость |
-| Корректировка показаний | `INSERT` с новым `created_at`; `SELECT FINAL` возвращает одну версию |
-| Замена счётчика | `sign = -1` аннулирует установку; новая получает следующую `version` |
-| DELETE | `DELETE FROM fact_invoice WHERE ...` удаляет ошибочную запись |
-
-### Примеры SQL-проверок
-
-**SCD 1 и SCD 3:**
-
-```sql
-SELECT id, fio, phone, phone_prev
-FROM energosbyt.dim_users FINAL
-WHERE id = 1;
+```bash
+docker exec energosbyt_ch1 clickhouse-client --query "SELECT cluster, shard_num, replica_num, host_name FROM system.clusters WHERE cluster = 'energosbyt' ORDER BY shard_num, replica_num"
 ```
 
-**SCD 2:**
+Ожидается 6 строк (3 шарда × 2 реплики).
 
-```sql
-SELECT *
-FROM energosbyt.dim_tariffs FINAL
-ORDER BY id, valid_from;
+### 2. Состояние реплицируемых таблиц
+
+```bash
+docker exec energosbyt_ch1 clickhouse-client --query "SELECT hostName(), table, is_readonly, is_session_expired FROM clusterAllReplicas('energosbyt', system.replicas) WHERE database = 'energosbyt' ORDER BY hostName(), table"
 ```
 
-**Корректировки показаний:**
+Ожидается 48 строк, `is_readonly=0` и `is_session_expired=0`.
+
+### 3. Счета на всех шардах
+
+```bash
+docker exec energosbyt_ch1 clickhouse-client --query "SELECT hostName(), count() FROM cluster('energosbyt', energosbyt.fact_invoice) GROUP BY hostName() ORDER BY hostName()"
+```
+
+После загрузки 36 000 счетов ожидается около 12 000 на каждом шарде. Для проверки репликации отдельно используйте `clusterAllReplicas`.
+
+### 4. Показания из Kafka и корректировки
+
+Контрольное сообщение для `realty_id=1` направляется в `gauges_shard1`. Проверяем, что оно появляется в `fact_meter_readings` на `ch1` и `ch2`, но отсутствует на других шардах. Затем отправляем запись с тем же ключом и более поздним `created_at` и проверяем результат через `FINAL`.
 
 ```sql
-SELECT *
+SELECT realty_id, reading_date, day_kw, night_kw, created_at
 FROM energosbyt.fact_meter_readings FINAL
-WHERE realty_id = 1
-  AND reading_date = '2026-10-01';
+WHERE realty_id = 1 AND reading_date = '2026-10-01';
 ```
 
-**Активные установки счётчиков:**
+### 5. Отказ и восстановление реплики
+
+Останавливаем только вторую реплику шарда (например, `energosbyt_ch2`), убеждаемся, что первая продолжает принимать поток, запускаем вторую и сравниваем количество строк на репликах.
+
+### 6. Платежи и собираемость
 
 ```sql
-SELECT gauge_id, realty_id, sum(sign) AS active
-FROM energosbyt.fact_gauge_bindings
-GROUP BY gauge_id, realty_id
-HAVING active > 0;
+SELECT
+    (SELECT sum(price) FROM energosbyt.fact_payments_dist) AS paid,
+    (SELECT sum(price) FROM energosbyt.fact_invoice_dist) AS charged;
 ```
 
-**DELETE:**
+Ожидается `0 < paid < charged`. Для частичных платежей проверяем, что существуют пары `(realty_id, invoice_deadline)` с двумя и более платежами.
 
-```sql
-DELETE FROM energosbyt.fact_invoice
-WHERE realty_id = 1
-  AND price = 930000
-  AND created_at = '2026-11-07 12:00:00';
-```
+### 7. Kafka consumer lag
 
-Повторный `SELECT` по тем же условиям возвращает 0 строк.
-
-## Результат
-
-Реализованы хранилище данных ClickHouse, генерация и загрузка датасетов, HTTP API и сценарии SCD 1/2/3. Проверены корректировки показаний, аннулирование установок счётчиков и удаление ошибочных записей.
+После `make streamer-stop` сверяем offsets групп Kafka; ожидаемый `LAG=0` после обработки оставшихся сообщений.

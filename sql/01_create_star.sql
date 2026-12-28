@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS energosbyt.fact_meter_readings
 )
     ENGINE = ReplacingMergeTree(created_at)
     PARTITION BY toYYYYMM(reading_date)
-    ORDER BY (realty_id, gauge_id, reading_date);
+    ORDER BY (realty_id, reading_date);
 
 
 -- 7. Выставленные счета

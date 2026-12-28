@@ -1,62 +1,56 @@
-
 .RECIPEPREFIX := >
-
 .DEFAULT_GOAL := run
 
 COMPOSE = docker compose --env-file .env.local
 include .env.local
 
-.PHONY: run stop check-running schema gen load setup teardown services clean
+.PHONY: build run stop services check-running schema gen load setup kafka-schema kafka-topics streamer-start streamer-stop teardown
 
-# Builds Docker images.
 build:
 >$(COMPOSE) build
 
-# Starts all services.
 run:
 >$(COMPOSE) up -d
 
-# Rebuilds and restarts services.
-rebuild:
->$(COMPOSE) up -d --build
-
-# Shows all service statuses.
-services:
->$(COMPOSE) ps
-
-# Stops all running services.
 stop:
 >$(COMPOSE) down
 
-# Stops containers and Docker-managed volumes.
-clean:
->$(COMPOSE) down -v
-
-# Checks ClickHouse availability.
+services:
+>$(COMPOSE) ps -a
 
 check-running:
-> python scripts/wait_clickhouse.py
+>python scripts/wait_clickhouse.py
 
-# Removes tables and data.
-teardown: check-running
-> python scripts/run_sql.py sql/teardown.sql
-
-# Creates the star schema.
 schema: check-running
->@echo "Creating tables..."
->python scripts/run_sql.py sql/01_create_star.sql
+>python scripts/run_sql.py sql/lab2/01_create_cluster_tables.sql
+>python scripts/run_sql.py sql/lab2/02_create_distributed_tables.sql
 
-# Generates datasets.
 gen:
 >python scripts/generate_data.py
 
-# Loads datasets.
 load: check-running
->@echo "Loading datasets..."
 >python scripts/load_data.py
 
-# Creates schema, generates and loads data.
+kafka-topics:
+>python scripts/create_kafka_topics.py
+
+kafka-schema: check-running kafka-topics
+>python scripts/run_sql.py sql/lab2/03_create_kafka_ch1.sql --service energosbyt_ch1
+>python scripts/run_sql.py sql/lab2/03_create_kafka_ch3.sql --service energosbyt_ch3
+>python scripts/run_sql.py sql/lab2/03_create_kafka_ch5.sql --service energosbyt_ch5
+
 setup: check-running
 >$(MAKE) schema
 >$(MAKE) gen
 >$(MAKE) load
+>$(MAKE) kafka-schema
+
+# Destructive: removes lab tables, Kafka topics/groups and lab Keeper metadata.
+teardown: check-running
+>python scripts/teardown.py
+
+streamer-start:
+>$(COMPOSE) up -d --no-deps --build energosbyt_streamer
+
+streamer-stop:
+>$(COMPOSE) --profile streaming stop energosbyt_streamer
