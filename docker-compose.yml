@@ -193,7 +193,7 @@ services:
     depends_on:
       - energosbyt_kafka
     profiles:
-      - manual
+      - streaming
 
   prometheus:
     image: prom/prometheus:latest
@@ -223,5 +223,72 @@ services:
       - ./volume/grafana:/var/lib/grafana
     depends_on:
       - prometheus
+
+  energosbyt_airflow_db:
+    image: postgres:16-alpine
+    container_name: energosbyt_airflow_db
+
+    environment:
+      POSTGRES_DB: ${AIRFLOW_DB_NAME}
+      POSTGRES_USER: ${AIRFLOW_DB_USER}
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+
+    volumes:
+      - ./volume/energosbyt_airflow_db:/var/lib/postgresql/data
+
+    healthcheck:
+      test: [ "CMD", "pg_isready", "-h", "127.0.0.1", "-U", "${AIRFLOW_DB_USER}", "-d", "${AIRFLOW_DB_NAME}" ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  energosbyt_airflow:
+    build: ./build/airflow
+    container_name: energosbyt_airflow
+    user: "${AIRFLOW_UID:-50000}:0"
+
+    depends_on:
+      energosbyt_airflow_db:
+        condition: service_healthy
+
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORT}:8080"
+
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: "postgresql+psycopg2://${AIRFLOW_DB_USER}:${AIRFLOW_DB_PASSWORD}@energosbyt_airflow_db:5432/${AIRFLOW_DB_NAME}"
+
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__PARALLELISM: "2"
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: Europe/Moscow
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "${AIRFLOW_USER}:admin"
+      AIRFLOW__CORE__EXECUTION_API_SERVER_URL: "http://127.0.0.1:8080/execution/"
+
+      AIRFLOW__SCHEDULER__CREATE_CRON_DATA_INTERVALS: "true"
+
+      AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL: "10"
+
+    volumes:
+      - ./dags:/opt/airflow/dags:ro
+      - ./configs/airflow:/opt/airflow/configs:ro
+      - ./volume/airflow_logs:/opt/airflow/logs
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import json
+          from urllib.request import urlopen
+          with urlopen("http://127.0.0.1:8080/api/v2/monitor/health", timeout=5) as response:
+              health = json.load(response)
+          checks = ("metadatabase", "scheduler", "dag_processor")
+          ok = all(health[name]["status"] == "healthy" for name in checks)
+          raise SystemExit(0 if ok else 1)
+      interval: 10s
+      timeout: 8s
+      retries: 15
+      start_period: 60s
 volumes:
   kafka_data:

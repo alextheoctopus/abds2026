@@ -10,7 +10,9 @@ COMPOSE = ["docker", "compose", "--env-file", ".env.local"]
 BROKER = "energosbyt_kafka:29092"
 TABLES = (
     "dim_realty", "dim_gauges", "dim_tariffs", "dim_users",
-    "fact_gauge_bindings", "fact_meter_readings", "fact_invoice", "fact_payments",
+    "fact_gauge_bindings", "fact_meter_readings",
+    "fact_invoice", "fact_payments",
+    "mart_billing", "bad_payments",
 )
 TOPICS = [f"{kind}_shard{n}" for kind in ("gauges", "payments") for n in (1, 2, 3)]
 GROUPS = [f"clickhouse_{kind}_shard{n}" for kind in ("gauges", "payments") for n in (1, 2, 3)]
